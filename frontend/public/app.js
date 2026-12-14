@@ -5,12 +5,14 @@ if (location.hash.length > 1) {
 }
 let data, tab = "route", pending, generation = 0, busy = false;
 let refreshId = 0;
+let managedInterface = "";
 const routeFilters = {};
 const views = {
   route: ["Routes", "Inspect IPv4 routes and configure a destination, next hop, and routing table.", "Routing table", "Create route"],
   rule: ["Policy rules", "Select a routing table by source network or destination domain. Lower priority numbers run first.", "Active IPv4 rules", "Create policy rule"],
   port: ["Firewall", "Allow incoming traffic through the host’s active firewall manager.", "Current configuration", "Open inbound port"],
-  interfaces: ["Interfaces", "Inspect device types, link states, and wireless roles.", "Network interfaces", ""],
+  interfaces: ["Interfaces", "Inspect devices and manage their live network settings.", "Network interfaces", "Manage interface"],
+  dhcp: ["DHCP server", "Serve DHCP leases and DNS settings on a selected interface.", "DHCP and DNS", ""],
   system: ["System info", "Host details and current firewall configuration.", "Operating system", ""]
 };
 async function api(path, body) {
@@ -26,7 +28,7 @@ function el(tag, text) {
   if (text !== undefined) node.textContent = text;
   return node;
 }
-function field(key, label, options, value = "", placeholder = "") {
+function field(key, label, options, value = "", placeholder = "", parent = $("fields")) {
   const wrap = el("label", label);
   const control = el(options ? "select" : "input");
   if (options) for (const [id, name] of options) {
@@ -36,9 +38,10 @@ function field(key, label, options, value = "", placeholder = "") {
     control.placeholder = placeholder;
     control.required = key !== "gateway";
   }
+  if (options && value) control.value = value;
   control.name = key;
   wrap.append(control);
-  $("fields").append(wrap);
+  parent.append(wrap);
   return wrap;
 }
 function resetReview() {
@@ -46,6 +49,8 @@ function resetReview() {
   pending = null;
   $("review").hidden = true;
   $("feedback").textContent = "";
+  $("interfaceReview").hidden = true;
+  $("interfaceFeedback").textContent = "";
 }
 function addRouteFilters(table, keys, headings) {
   const filterRow = table.tHead.insertRow();
@@ -138,7 +143,7 @@ function renderInterfaces(interfaces) {
   }));
   const table = el("table");
   const head = table.createTHead().insertRow();
-  for (const label of ["Interface", "Type", "State", "Link mode", "Wi-Fi mode", "MTU", "Link address"]) {
+  for (const label of ["Interface", "Type", "Admin state", "Link state", "Link mode", "Wi-Fi mode", "Wi-Fi channels", "MTU", "IPv4 / IPv6 addresses", "Link address", "Action"]) {
     head.append(el("th", label));
   }
   const body = table.createTBody();
@@ -148,11 +153,129 @@ function renderInterfaces(interfaces) {
     const wifi = device.deviceType === "Wi-Fi" ? device.wirelessMode || "Unavailable" : "—";
     const name = row.insertCell();
     name.append(interfaceIcon(device.deviceType), device.ifname || "Unknown");
-    for (const value of [type, device.operstate, device.linkmode, wifi, device.mtu, device.address]) {
+    const adminState = device.adminUp == null ? "Unknown" : device.adminUp ? "Up" : "Down";
+    const addresses = device.ipv4 ? [...device.ipv4, ...(device.ipv6 || [])].join(", ") || "None" : "Unavailable";
+    const channels = device.deviceType === "Wi-Fi" ? device.wifiChannels?.join(", ") || "Unavailable" : "—";
+    for (const value of [type, adminState, device.operstate, device.linkmode, wifi, channels, device.mtu, addresses, device.address]) {
       row.append(el("td", value || "Unknown"));
     }
+    const manage = el("button", "Manage");
+    manage.setAttribute("aria-label", "Manage " + device.ifname);
+    manage.onclick = () => {
+      managedInterface = device.ifname;
+      resetReview();
+      renderInterfaceEditor(device);
+      $("interfaceDialog").showModal();
+    };
+    row.insertCell().append(manage);
   }
   $("inventory").append(table);
+}
+const interfaceDisconnectActions = new Set([
+  "down", "del", "del6", "master", "nomaster", "link.address", "wifi.type",
+  "wifi.channel", "ether.speed", "ether.duplex", "ether.autoneg"
+]);
+
+function renderInterfaceEditor(device) {
+  const fields = $("interfaceFields");
+  fields.replaceChildren();
+  $("interfaceTitle").textContent = "Manage " + device.ifname;
+
+  function group(title) {
+    const section = el("fieldset");
+    const controls = el("div");
+    controls.className = "interface-controls";
+    section.append(el("legend", title), controls);
+    fields.append(section);
+    return controls;
+  }
+
+  function setting(parent, action, label, {key = "value", choices, value, placeholder, optional} = {}) {
+    const form = el("form");
+    if (key) {
+      const wrap = field(key, label, choices, value, placeholder, form);
+      wrap.querySelector("input, select").required = !optional;
+    }
+    const buttons = el("div");
+    buttons.className = "setting-actions";
+    const button = el("button", key ? "Preview" : "Preview " + label);
+    button.setAttribute("aria-label", "Preview " + label);
+    buttons.append(button);
+    if (action && (action === "mtu" || action === "link.address" ||
+      action === "wifi.power" || action === "ether.autoneg")) {
+      const save = el("button", "Save");
+      save.type = "button";
+      save.setAttribute("aria-label", "Save " + label + " to profile");
+      save.onclick = () => {
+        const values = key ? Object.fromEntries(new FormData(form)) : {};
+        const val = values.value ?? values[action] ?? values.mtu;
+        previewChange({kind: "interface-save", interface: device.ifname, action, value: val ?? ""});
+      };
+      buttons.append(save);
+    }
+    form.append(buttons);
+    form.oninput = resetReview;
+    form.onsubmit = event => {
+      event.preventDefault();
+      const values = Object.fromEntries(new FormData(form));
+      previewChange({kind: "interfaces", interface: device.ifname, action, ...values});
+    };
+    parent.append(form);
+  }
+
+  const link = group("Link");
+  const states = [["up", "Up"], ["down", "Down"]];
+  if (device.adminUp == null) states.unshift(["", "Choose a state"]);
+  setting(link, "", "Administrative state", {
+    key: "action", choices: states, value: device.adminUp == null ? "" : device.adminUp ? "up" : "down"
+  });
+  setting(link, "mtu", "MTU (bytes)", {key: "mtu", value: device.mtu ?? ""});
+
+  const addresses = group("IP addresses");
+  setting(addresses, "add", "Add IPv4 address / prefix", {key: "address", placeholder: "192.168.10.1/24"});
+  setting(addresses, "add6", "Add IPv6 address / prefix", {key: "address", placeholder: "2001:db8::1/64"});
+  if (device.ipv4?.length) setting(addresses, "del", "Remove IPv4 address", {
+    key: "address", choices: device.ipv4.map(ip => [ip, ip])
+  });
+  if (device.ipv6?.length) setting(addresses, "del6", "Remove IPv6 address", {
+    key: "address", choices: device.ipv6.map(ip => [ip, ip])
+  });
+
+  const masters = data.interfaces.filter(item =>
+    item.ifname !== device.ifname && item.ifname !== device.master &&
+    (item.deviceType === "bridge" || item.deviceType === "bond"));
+  if (masters.length || device.master) {
+    const membership = group("Bridge and bond membership");
+    if (masters.length) setting(membership, "master", "Attach to bridge or bond", {
+      choices: [["", "Choose an interface"], ...masters.map(item => [item.ifname, item.ifname])]
+    });
+    if (device.master) setting(membership, "nomaster", "detach from " + device.master, {key: null});
+  }
+
+  const status = el("p", "Loading device settings…");
+  status.setAttribute("role", "status");
+  fields.append(status);
+  api("interface-settings?name=" + encodeURIComponent(device.ifname)).then(result => {
+    if (!status.isConnected) return;
+    status.remove();
+    const headings = {
+      type: "Device settings", wg: "WireGuard", wifi: "Wi-Fi",
+      ether: "Ethernet", offload: "Ethernet offloads"
+    };
+    const groups = new Map([["link", link]]);
+    for (const option of result.settings) {
+      const [category] = option.id.split(".");
+      if (!groups.has(category)) groups.set(category, group(headings[category] || "Device settings"));
+      const choices = option.choices?.map(choice => [choice, choice]);
+      const current = !choices || option.choices.includes(option.current) ? option.current : "";
+      if (choices && !current) choices.unshift(["", "Choose a value"]);
+      setting(groups.get(category), option.id, option.label, {
+        choices, value: current, optional: option.id === "link.alias"
+      });
+    }
+  }).catch(error => {
+    if (status.isConnected) status.textContent = error.message;
+  });
 }
 function render() {
   resetReview();
@@ -165,15 +288,42 @@ function render() {
   $("fields").replaceChildren();
   const form = $("form");
   form.hidden = !data;
-  $("editor").hidden = tab === "system" || tab === "interfaces";
   $("firewallInfo").hidden = tab !== "system" || !data;
   $("domainPolicies").hidden = tab !== "rule" || !data;
+  $("dhcpPanel").hidden = tab !== "dhcp" || !data;
+  $("editor").hidden = tab === "system" || tab === "interfaces" || tab === "dhcp";
+  if ((!data || tab !== "interfaces") && $("interfaceDialog").open) $("interfaceDialog").close();
   if (!data) return;
   if (tab === "interfaces") {
     renderInterfaces(data.interfaces);
+    if ($("interfaceDialog").open) {
+      const device = data.interfaces.find(item => item.ifname === managedInterface);
+      if (device) renderInterfaceEditor(device);
+      else $("interfaceDialog").close();
+    }
     return;
   }
   if (tab === "rule") renderDomainPolicies();
+  if (tab === "dhcp") {
+    const installed = data.dhcp?.installed;
+    $("dhcpStatus").textContent = installed
+      ? "dnsmasq is installed. DHCP requires a static IPv4 address on the selected interface."
+      : data.dhcp?.packageManager
+        ? "dnsmasq is missing. Install it with " + data.dhcp.packageManager + " to enable DHCP."
+        : "dnsmasq is missing and no supported package manager was detected.";
+    $("installDnsmasq").hidden = installed || !data.dhcp?.packageManager;
+    $("dhcpForm").hidden = !installed;
+    $("dhcpFields").replaceChildren();
+    if (installed) {
+      const ipv4Interfaces = data.interfaces.filter(item => item.ipv4?.length);
+      field("interface", "Interface", ipv4Interfaces.map(item => [item.ifname, item.ifname]), "", "", $("dhcpFields"));
+      field("start", "Lease range start", null, "", "192.168.1.100", $("dhcpFields"));
+      field("end", "Lease range end", null, "", "192.168.1.200", $("dhcpFields"));
+      field("lease", "Lease duration", [["1h","1 hour"],["12h","12 hours"],["24h","24 hours"],["7d","7 days"]], "12h", "", $("dhcpFields"));
+      field("dns", "DNS servers (comma separated)", null, "", "1.1.1.1, 8.8.8.8", $("dhcpFields"));
+    }
+    return;
+  }
   if (tab === "system") {
     const details = el("dl");
     for (const [label, value] of [
@@ -195,9 +345,29 @@ function render() {
     $("inventory").append(el("pre", data.firewallRules || "No supported active firewall detected."));
     form.hidden = data.firewall === "unavailable";
     if (form.hidden) return;
-    if (data.firewall === "firewalld") field("zone", "Zone", data.zones.map(z => [z,z]));
-    field("port","Port",null,"","443");
-    field("protocol","Protocol",[["tcp","TCP"],["udp","UDP"]]);
+    field("action", "Action", data.firewall === "ufw"
+      ? [["allow","Allow"],["deny","Deny"],["remove","Remove an allow rule"]]
+      : [["allow","Allow"],["remove","Remove"]]);
+    field("persistence", "When to apply", [["runtime","Runtime"],["permanent","Permanent"]]);
+    if (data.firewall === "firewalld") {
+      field("zone", "Zone", data.zones.map(z => [z,z]));
+      field("targetType", "Rule type", [["port","Port"],["service","Named service"]]);
+      field("service", "Service", (data.firewallServices || []).map(s => [s,s]));
+      field("port","Port",null,"","443");
+      field("protocol","Protocol",[["tcp","TCP"],["udp","UDP"]]);
+      const target = () => {
+        const service = form.elements.targetType.value === "service";
+        form.elements.service.disabled = !service;
+        form.elements.port.disabled = service;
+        form.elements.protocol.disabled = service;
+      };
+      form.elements.targetType.onchange = target;
+      target();
+    } else {
+      field("port","Port",null,"","443");
+      field("protocol","Protocol",[["tcp","TCP"],["udp","UDP"]]);
+      form.elements.persistence.disabled = true;
+    }
     $("intro").textContent += data.firewall === "ufw" ? " UFW saves port allowances across reboots." : " firewalld changes apply to the runtime configuration.";
     return;
   }
@@ -260,7 +430,10 @@ async function refresh(message = "") {
     $("mode").textContent = data.writable ? "Configuration enabled" : "Inspection mode";
     $("errors").textContent = data.errors.join("\n");
     render();
-    $("feedback").textContent = message;
+    if ($("interfaceDialog").open) {
+      $("interfaceStatus").textContent = message;
+      if (message) $("interfaceTitle").scrollIntoView({block: "nearest"});
+    } else $("feedback").textContent = message;
   } catch (e) {
     if (id !== refreshId) return;
     data = null;
@@ -275,8 +448,44 @@ async function refresh(message = "") {
     }
   }
 }
+$("closeInterface").onclick = () => $("interfaceDialog").close();
+$("interfaceDialog").onclose = () => {
+  resetReview();
+  $("interfaceFields").replaceChildren();
+  $("interfaceStatus").textContent = "";
+  const opener = Array.from($("inventory").querySelectorAll("button"))
+    .find(button => button.getAttribute("aria-label") === "Manage " + managedInterface);
+  if (opener) opener.focus();
+  managedInterface = "";
+};
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => {tab = b.dataset.tab; render();});
 $("refresh").onclick = () => refresh();
+$("installDnsmasq").onclick = async () => {
+  $("installDnsmasq").disabled = true;
+  $("dhcpStatus").textContent = "Installing dnsmasq…";
+  try {
+    await api("dhcp/install", {fields: {}});
+    await refresh("dnsmasq installed.");
+  } catch (error) {
+    $("dhcpStatus").textContent = error.message;
+  } finally {
+    $("installDnsmasq").disabled = false;
+  }
+};
+$("dhcpForm").onsubmit = async event => {
+  event.preventDefault();
+  const fields = Object.fromEntries(new FormData(event.currentTarget));
+  $("saveDhcp").disabled = true;
+  $("dhcpStatus").textContent = "Saving DHCP configuration…";
+  try {
+    await api("dhcp/configure", {fields});
+    $("dhcpStatus").textContent = "DHCP is enabled on " + fields.interface + ".";
+  } catch (error) {
+    $("dhcpStatus").textContent = error.message;
+  } finally {
+    $("saveDhcp").disabled = false;
+  }
+};
 $("form").oninput = resetReview;
 $("form").onsubmit = async e => {
   e.preventDefault();
@@ -287,24 +496,51 @@ $("form").onsubmit = async e => {
 async function previewChange(fields) {
   resetReview();
   const version = generation;
+  const isInterface = fields.kind === "interfaces" || fields.kind === "interface-save";
+  const review = $(isInterface ? "interfaceReview" : "review");
+  const feedback = $(isInterface ? "interfaceFeedback" : "feedback");
   try {
     const plan = await api("preview",{fields});
-    if (version !== generation) return;
+    if (version !== generation || (isInterface && !$("interfaceDialog").open)) return;
     pending = {fields, commands: plan.commands};
-    $("preview").textContent = plan.preview;
-    $("apply").disabled = !data.writable || busy;
-    $("review").hidden = false;
-    if (!data.writable) $("feedback").textContent = "Start RouteGUI with --apply to enable changes.";
-  } catch (e) {if (version === generation) $("feedback").textContent = e.message;}
+    $(isInterface ? "interfacePreview" : "preview").textContent = plan.preview;
+    $(isInterface ? "interfaceApply" : "apply").disabled = !data.writable || busy;
+    const notes = [];
+    if (fields.kind === "interfaces" && interfaceDisconnectActions.has(fields.action)) {
+      notes.push("This change can disconnect management sessions using this interface.");
+    }
+    if (!data.writable) notes.push("Start RouteGUI with --apply to enable changes.");
+    $(isInterface ? "interfaceReviewNote" : "feedback").textContent = notes.join(" ");
+    review.hidden = false;
+    if (isInterface) review.focus();
+  } catch (e) {
+    if (version !== generation || (isInterface && !$("interfaceDialog").open)) return;
+    feedback.textContent = e.message;
+    if (isInterface) feedback.scrollIntoView({block: "nearest"});
+  }
 }
-$("apply").onclick = async () => {
+async function applyChange(event) {
   if (busy || !pending) return;
-  busy = true; $("apply").disabled = true;
+  busy = true;
+  const button = event.currentTarget;
+  const version = generation;
+  button.disabled = true;
   try {
     await api("apply",pending);
     await refresh("Change applied.");
-  } catch (e) {resetReview(); $("feedback").textContent = e.message;}
-  finally {busy = false;}
-};
+  } catch (e) {
+    if (version === generation) {
+      resetReview();
+      const feedback = $(button.id === "interfaceApply" ? "interfaceFeedback" : "feedback");
+      feedback.textContent = e.message;
+      if (button.id === "interfaceApply") feedback.scrollIntoView({block: "nearest"});
+    }
+  } finally {
+    busy = false;
+    if (pending) $(pending.fields.kind === "interfaces" || pending.fields.kind === "interface-save" ? "interfaceApply" : "apply").disabled = !data.writable;
+  }
+}
+$("apply").onclick = applyChange;
+$("interfaceApply").onclick = applyChange;
 render();
 refresh();

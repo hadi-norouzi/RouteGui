@@ -20,7 +20,7 @@ func fixture(t *testing.T) (*panel, *[]string) {
 	h := host{installed: func(string) bool { return false }, run: func(args ...string) (string, error) {
 		key := strings.Join(args, " ")
 		switch key {
-		case "ip -j link show", "ip -j -d link show":
+		case "ip -j link show", "ip -j -d address show":
 			return `[{"ifname":"wan1"}]`, nil
 		case "ip -j -4 rule show":
 			return `[{"priority":100}]`, nil

@@ -3,6 +3,7 @@
   "private": true,
   "scripts": {
     "build": "node build.mjs",
-    "test": "node --check public/app.js"
+    "test": "node --check public/app.js",
+    "test:browser": "node --test test/*.test.mjs"
   }
 }

@@ -78,8 +78,18 @@ func (p *panel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reject(w, 401, "Open the session URL printed by RouteGUI.")
 		return
 	}
+	if r.Method == "GET" && r.URL.Path == "/api/interface-settings" {
+		link, err := p.host.inspectLink(r.URL.Query().Get("name"))
+		if err != nil {
+			reject(w, 400, err.Error())
+			return
+		}
+		reply(w, 200, map[string]any{"settings": p.host.interfaceSettings(link)})
+		return
+	}
 	if r.Method == "GET" && r.URL.Path == "/api/state" {
 		state := p.host.state(p.writable)
+		state["dhcp"] = p.dhcpState()
 		policies, err := p.domains.load()
 		if err != nil {
 			state["errors"] = append(state["errors"].([]string), "Domain policies: "+err.Error())
@@ -113,6 +123,37 @@ func (p *panel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if apply {
 		p.changes.Lock()
 		defer p.changes.Unlock()
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/dhcp/") {
+		if !apply {
+			reject(w, 404, "Use the DHCP configuration API")
+			return
+		}
+		switch r.URL.Path {
+		case "/api/dhcp/install":
+			commands, err := p.dhcpInstallPlan()
+			if err == nil {
+				err = p.host.runCommands(commands)
+			}
+			if err != nil {
+				reject(w, 400, err.Error())
+				return
+			}
+			reply(w, 200, p.dhcpState())
+		case "/api/dhcp/configure":
+			config, err := p.dhcpPlan(input.Fields)
+			if err == nil {
+				err = p.saveDHCP(config)
+			}
+			if err != nil {
+				reject(w, 400, err.Error())
+				return
+			}
+			reply(w, 200, map[string]any{"saved": true, "interface": config.Interface})
+		default:
+			reject(w, 404, "Unknown DHCP operation")
+		}
+		return
 	}
 	if kind := input.Fields["kind"]; kind == "domain" || kind == "domain-remove" {
 		var cmds [][]string

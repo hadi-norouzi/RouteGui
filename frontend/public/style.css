@@ -38,3 +38,17 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+
+#interfaceDialog { width: min(62rem, 94vw); max-height: 85vh; padding: 1.25rem; border: 1px solid #afc0b9; border-radius: 12px; color: inherit; }
+#interfaceDialog::backdrop { background: rgb(10 35 33 / 55%); }
+#interfaceDialog h2 { margin-right: 5rem; }
+#closeInterface { float: right; }
+#interfaceFields { display: grid; gap: 1rem; clear: both; }
+#interfaceFields fieldset { margin: 0; min-width: 0; border: 1px solid #cedad3; border-radius: 6px; padding: .8rem; }
+#interfaceFields legend { padding-inline: .35rem; font-weight: 600; }
+.interface-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .75rem 1rem; }
+.interface-controls form { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; min-width: 0; }
+.setting-actions { display: flex; gap: .35rem; }
+.interface-controls label { flex: 1 1 8rem; min-width: 0; overflow-wrap: anywhere; }
+#interfaceReview { margin-top: 1.25rem; }
+#interfaceStatus:empty, #interfaceFeedback:empty, #interfaceReviewNote:empty { display: none; }

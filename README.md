@@ -29,7 +29,7 @@ Use a trusted copy of the server and its web assets for a privileged session. Ke
 
 ## Configure a router
 
-- **Interfaces** shows device type, operational state, kernel link mode, MTU, and link address. Install the optional `iw` tool to display Wi-Fi roles such as managed, AP, or monitor.
+- **Interfaces** shows device type, operational state, kernel link mode, MTU, and link addresses. Select **Manage** to see settings for that device. **Preview** applies a setting for the current session. **Save** previews a supported NetworkManager profile update, then applies it and asks NetworkManager to reapply the active connection. Save availability depends on the interface type and active profile. Runtime settings without a supported profile equivalent remain previewable. Other device options include bridge, bond, VLAN, and tunnel controls, Wi-Fi controls with `iw`, Ethernet controls with `ethtool`, and WireGuard listen port and firewall mark with `wg`.
 - **Routes** lists kernel routes across tables. Runtime mode adds an IPv4 route through iproute2. Profile mode requires an active NetworkManager connection on the selected interface and `nmcli`. It appends the route to that profile and reapplies the device.
 - **Policy rules** selects a routing table by source prefix and priority. For a second uplink, first populate table 200 with the required connected routes and a default route via the second gateway. Then add a rule from your client subnet to table 200, using an unused priority such as 1000. In profile mode the interface identifies the profile that owns the rule.
 - **Firewall** detects firewalld or UFW. On firewalld select a zone to open a runtime TCP or UDP port. On active UFW an inbound allowance is persistent. If ownership is ambiguous or detection fails, firewall changes are unavailable. UFW inspection may require root even in inspection mode.
@@ -46,14 +46,18 @@ Matching uses destination IP addresses. Domains sharing an address share its rou
 
 ## Development
 
-From `frontend/`, run `npm test` to check the JavaScript syntax or `npm run build` to export the static app to `dist/`. These scripts use Node.js 18+ and require no package installation.
+From `frontend/`, run `npm test` to check the JavaScript syntax or `npm run build` to export the static app to `dist/`. Run `npm run test:browser` with Google Chrome installed to exercise the interface dialog against a mocked API. Set `CHROME_BIN` to use a different Chromium executable. These scripts use Node.js 18+ and require no npm package installation.
 
 From `server/`, run `go test -buildvcs=false ./...` for the HTTP handler and command-planning tests. The tests simulate networking commands. Use `./routegui --frontend ../frontend/dist` to serve an exported build, or `./routegui --frontend=""` to run the authenticated API alone.
 
 ## Build Linux packages
 
-Run `make packages` from the repository root to produce native-architecture RPM and DEB packages in `dist/`. Use `make rpm` or `make deb` to build one format. Both require GNU Make and Go 1.22+. RPM builds require `rpmbuild` and tar. DEB builds require `dpkg` and `dpkg-deb` with `--root-owner-group` support.
+Run `make deps` to install Go, GNU Make, tar, and RPM/DEB packaging tools through the detected DNF, APT, APK, or Pacman package manager. This target uses sudo. Run `make packages` from the repository root to produce x86_64 and aarch64 RPM and DEB packages in `dist/`. Use `make rpm` or `make deb` to build one format, or `make rpm-aarch64` and `make deb-x86_64` for one architecture. Go 1.22+ is required. DEB builds require `dpkg-deb` with `--root-owner-group` support.
 
 The default version is `0.1.0-1`. Override the version and release with `make packages VERSION=0.2.0 RELEASE=1`. For distribution, set `MAINTAINER='Name <email>'` for the DEB metadata and update the placeholder license in `packaging/routegui.spec` once a project license is selected.
 
 Both packages install `/usr/bin/routegui` and serve frontend assets from `/usr/share/routegui`. After installation, run `routegui` from any directory to open an inspection session.
+
+## OpenWrt packages
+
+`openwrt/routegui/Makefile` is an OpenWrt package definition. Copy or symlink `openwrt/routegui` into an OpenWrt SDK or buildroot package directory, then build with `make package/routegui/compile V=s`. Select x86_64 or aarch64 in the SDK configuration before building. The SDK emits its native `.ipk` or `.apk` format. A host Go compiler must be available to the SDK build environment.

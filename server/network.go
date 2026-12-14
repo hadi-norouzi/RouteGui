@@ -98,6 +98,15 @@ func (h host) inventory(args ...string) ([]row, error) {
 	return rows, nil
 }
 
+func (h host) runCommands(commands [][]string) error {
+	for _, command := range commands {
+		if _, err := h.run(command...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (h host) state(writable bool) map[string]any {
 	name, _ := os.Hostname()
 	result := map[string]any{"host": name, "os": operatingSystem(os.DirFS("/")), "writable": writable, "firewallRules": "", "zones": []string{}}
@@ -124,9 +133,13 @@ func (h host) state(writable bool) map[string]any {
 		zones, err = h.run("firewall-cmd", "--get-zones")
 		if err == nil {
 			result["zones"] = strings.Fields(zones)
+			if services, serviceErr := h.run("firewall-cmd", "--get-services"); serviceErr == nil {
+				result["firewallServices"] = strings.Fields(services)
+			}
 			result["firewallRules"], err = h.run("firewall-cmd", "--list-all-zones")
 		}
 	case "ufw":
+		result["firewallServices"] = []string{}
 		result["firewallRules"], err = h.run("ufw", "status", "verbose")
 	}
 	if err != nil {
@@ -186,17 +199,26 @@ func (h host) portPlan(f map[string]string) ([][]string, error) {
 	if manager == "unavailable" || manager != f["manager"] {
 		return nil, errors.New("refresh and select an active firewall manager")
 	}
-	port, err := number(f["port"], "port", 1, 65535)
+	action := f["action"]
+	if action == "" {
+		action = "allow"
+	}
+	if action != "allow" && action != "deny" && action != "remove" {
+		return nil, errors.New("select allow, deny, or remove")
+	}
+	permanent := f["persistence"] == "permanent"
+	if f["persistence"] != "runtime" && !permanent {
+		return nil, errors.New("select runtime or permanent rules")
+	}
+	target, err := firewallTarget(h, manager, f)
 	if err != nil {
 		return nil, err
 	}
-	protocol := f["protocol"]
-	if protocol != "tcp" && protocol != "udp" {
-		return nil, errors.New("select TCP or UDP")
-	}
-	target := port + "/" + protocol
 	if manager == "ufw" {
-		return [][]string{{"ufw", "allow", target}}, nil
+		if action == "remove" {
+			return [][]string{{"ufw", "--force", "delete", "allow", target}}, nil
+		}
+		return [][]string{{"ufw", action, target}}, nil
 	}
 	zones, err := h.run("firewall-cmd", "--get-zones")
 	if err != nil {
@@ -205,13 +227,63 @@ func (h host) portPlan(f map[string]string) ([][]string, error) {
 	if !slices.Contains(strings.Fields(zones), f["zone"]) {
 		return nil, errors.New("select an existing firewall zone")
 	}
-	return [][]string{{"firewall-cmd", "--zone=" + f["zone"], "--add-port=" + target}}, nil
+	if !slices.Contains(strings.Fields(zones), f["zone"]) {
+		return nil, errors.New("select an existing firewall zone")
+	}
+	if action == "deny" {
+		return nil, errors.New("firewalld deny rules require a rich-rule editor and are not supported here")
+	}
+	option := "--add-port="
+	if f["targetType"] == "service" {
+		option = "--add-service="
+	}
+	if action == "remove" {
+		if f["targetType"] == "service" {
+			option = "--remove-service="
+		} else {
+			option = "--remove-port="
+		}
+	}
+	cmd := []string{"firewall-cmd"}
+	if permanent {
+		cmd = append(cmd, "--permanent")
+	}
+	cmd = append(cmd, "--zone="+f["zone"], option+target)
+	return [][]string{cmd}, nil
+}
+
+func firewallTarget(h host, manager string, f map[string]string) (string, error) {
+	if f["targetType"] == "service" {
+		service := f["service"]
+		if !regexp.MustCompile(`^[a-zA-Z0-9_-]+$`).MatchString(service) {
+			return "", errors.New("select a valid firewall service")
+		}
+		if manager == "firewalld" {
+			services, err := h.run("firewall-cmd", "--get-services")
+			if err != nil || !slices.Contains(strings.Fields(services), service) {
+				return "", errors.New("select an available firewalld service")
+			}
+			return service, nil
+		}
+		return "", errors.New("named services are available only with firewalld")
+	}
+	port, err := number(f["port"], "port", 1, 65535)
+	if err != nil || (f["protocol"] != "tcp" && f["protocol"] != "udp") {
+		return "", errors.New("enter a valid port and select TCP or UDP")
+	}
+	return port + "/" + f["protocol"], nil
 }
 
 var profileID = regexp.MustCompile("(?i)^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$")
 
 func (h host) plan(f map[string]string) ([][]string, error) {
 	kind := f["kind"]
+	if kind == "interface-save" {
+		return h.interfaceSavePlan(f)
+	}
+	if kind == "interfaces" {
+		return h.interfacePlan(f)
+	}
 	if kind == "port" {
 		return h.portPlan(f)
 	}
