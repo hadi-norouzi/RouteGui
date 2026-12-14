@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>RouteGUI · Network panel</title><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script></head>
+<body><aside><strong class="brand"><b aria-hidden="true">⇄</b> RouteGUI</strong><nav aria-label="Network configuration"><button data-tab="route" aria-current="page">Routes</button><button data-tab="rule">Policy rules</button><button data-tab="port">Firewall</button><button data-tab="interfaces">Interfaces</button><button data-tab="system">System info</button></nav><small id="host">Local host</small></aside>
+<main><header><span id="mode">Connecting…</span><button id="refresh">Refresh</button></header>
+<h1 id="title">Routes</h1><p id="intro"></p><p id="errors" role="status"></p>
+<section><h2 id="listTitle">Routing table</h2><p id="listStatus" role="status"></p><div class="scroll" id="inventory"></div></section>
+<section id="firewallInfo" hidden><h2>Firewall</h2><p id="manager"></p><pre id="configuration" hidden></pre></section>
+<section id="domainPolicies" hidden><h2>Saved domain policies</h2><div class="scroll" id="domainList"></div></section>
+<section id="editor"><h2 id="formTitle">Create route</h2><form id="form"><div id="fields"></div><button class="primary">Preview change</button></form>
+<div id="review" hidden><h3>Command preview</h3><pre id="preview"></pre><button id="apply" class="primary">Apply change</button></div><p id="feedback" role="status"></p></section>
+</main></body></html>

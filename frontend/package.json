@@ -1,0 +1,8 @@
+{
+  "name": "routegui-frontend",
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --check public/app.js"
+  }
+}

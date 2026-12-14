@@ -1,0 +1,13 @@
+# Package staging and release artifacts
+/build/
+/dist/
+
+# Local Go builds and test outputs
+/server/routegui
+/server/server
+/server/*.test
+/server/coverage.out
+
+# Local frontend dependencies and npm logs
+/frontend/node_modules/
+/frontend/npm-debug.log*
